@@ -67,9 +67,8 @@ async fn main() {
         .route("/upload", post(upload).options(preflight))
         .route("/s/:filename", get(serve))
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        // Attach permissive CORS headers to every response. The tailnet is the
-        // perimeter and there's no auth, so allowing any origin costs nothing
-        // and lets browser extensions (Firefox MV3 especially) upload.
+        // Attach permissive CORS headers for browser-extension requests.
+        // Uploads still require the shared password; image reads are public.
         .layer(middleware::map_response(add_cors_headers))
         .with_state(state);
 

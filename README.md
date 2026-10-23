@@ -1,275 +1,67 @@
 # tailscale-screenshot
 
-Built this because I kept dragging PNGs into Slack and Discord one at a time
-like an animal. Now I copy a screenshot, hit `Ctrl+Shift+U`, and a URL lands
-on my clipboard. Paste it. Done.
+A Rust image-upload server and browser popup that turn a clipboard image into a shareable URL. You host the server; the extension reads the image, uploads it and copies the returned URL.
 
-The server is a single static Rust binary running on a box in my tailnet. It
-guards uploads with a password (default `changeme`, override with
-`PASSWORD`) so it's safe to put behind a public HTTPS proxy too. No TLS of its
-own, no database — terminate TLS at the proxy (or stay on the tailnet).
+![Actual local HTTP upload checks and the fictional image returned by the server](docs/demo/upload.png)
 
-## How it works
+The capture uses a disposable local server. It verifies password rejection, upload and byte-identical image readback, not a browser clipboard or tailnet connection. [Reproduce the check](docs/demo/README.md).
 
-```mermaid
-sequenceDiagram
-    actor You
-    participant Ext as Browser popup
-    participant Srv as Rust server (on your tailnet)
-    You->>You: screenshot to clipboard
-    You->>Ext: Ctrl+Shift+U
-    Ext->>Srv: POST /upload (image bytes)
-    Srv->>Srv: save as <id>.png
-    Srv-->>Ext: { "url": "http://host.ts.net:7777/s/<id>.png" }
-    Ext->>You: write URL to clipboard
-    You->>You: paste anywhere
+## Run a local server
+
+Use Rust with Cargo:
+
+```sh
+git clone https://github.com/olegpustovit/tailscale-screenshot.git
+cd tailscale-screenshot
+cargo build --locked --manifest-path server/Cargo.toml
+PORT=7777 DATA_DIR=./demo-images BASE_URL=http://localhost:7777 \
+  PASSWORD=local-example-only server/target/debug/tailscale-screenshot
 ```
 
-The popup reads the clipboard, posts the bytes, gets a URL back, and writes
-that URL to the clipboard. The server gives the file a short random id and
-serves it from disk with the right `Content-Type`.
+This example password is for a local check. The server binds to all network interfaces on the selected port. Use a private test machine or restrict network access when trying it.
 
-## Server
+In another terminal, upload a non-sensitive PNG:
 
-You need `rustup`, `tailscale`, and [`smdctl`][smdctl] on the host. From the
-repo root:
-
-```
-make install
+```sh
+curl --fail -H 'X-Password: local-example-only' \
+  -H 'Content-Type: image/png' --data-binary @docs/demo/example.png \
+  http://localhost:7777/upload
 ```
 
-That builds a release binary against musl, drops it in `~/.local/bin`, and
-registers it as a user-mode systemd service through smdctl. Port 7777, so no
-sudo. On startup the server logs its Tailscale URL — that's what you paste
-into the extension.
+Open the `url` in the JSON response. Tailscale and a service manager are not required for this local check.
 
-To pull the URL out without scrolling logs:
+## Load the extension
 
-```
-make url
+```sh
+make ext-unpacked
 ```
 
-Other things you might want:
+This assembles Chrome and Firefox directories without packaging or installing them.
 
-```
-make logs       # follow the journal
-make status
-make restart
-make uninstall
-```
+For Chrome, open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose `extension/build/chrome`. In the popup settings, enter your server URL and its password. Then copy an image and use the popup or the configured `Ctrl+Shift+U` shortcut. Clipboard access and shortcut availability depend on the browser and permissions; those paths were not tested here.
 
-User-mode services stop when you log out unless you tell systemd otherwise:
+For Firefox and packaged-extension workflows, see the [reference](docs/reference.md#extension).
 
-```
-loginctl enable-linger $USER
-```
+## Access and storage
 
-### Deploying to oracle-vm
+- `POST /upload` requires the shared `X-Password` header. It accepts PNG, JPEG, GIF and WebP content types with a 10 MiB body limit. The server selects the extension from the header; it does not verify or re-encode image contents.
+- `GET /s/<id>.<ext>` is public to anyone who can reach the server and has the URL. It does not require the upload password.
+- Files remain on disk until you remove them. There is no expiry, per-user access control or automatic cleanup.
+- The server provides HTTP. Use an appropriately configured proxy for external HTTPS. A password alone is not a public-deployment security assessment.
 
-`make deploy` builds the arm64 musl binary locally, copies it to `oracle-vm`,
-and recreates the smdctl user service there (`smdctl rm -f` + `smdctl run`;
-screenshots in `DATA_DIR` are untouched). The upload password comes from
-`~/.config/tailscale-screenshot/password` (untracked, `chmod 600`) or
-`PASSWORD=...`; the deploy refuses to run with `changeme`.
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `7777` | Listening port |
+| `DATA_DIR` | `./screenshots` | Image directory |
+| `PASSWORD` | `changeme` | Shared upload password; replace it |
+| `BASE_URL` | Request headers | Advertised URL prefix; set explicitly when needed |
 
-```
-make deploy          # build + push + smdctl run + health checks
-make deploy-status   # smdctl ps + /healthz on localhost, tailnet, public
-make deploy-logs     # follow logs on the VM
-```
+Without `BASE_URL`, the server uses Host and forwarded headers to build returned links. Configure trusted proxy behavior for your deployment. CORS response headers permit any origin.
 
-It's reachable two ways, and upload responses advertise whichever one you used:
+## Checks and deployment
 
-- tailnet: `http://oracle-vm:7777` (or `http://oracle-vm.taild870b7.ts.net:7777`)
-- public: `https://screenshots.microapps.space` (Caddy on the VM → `localhost:7777`)
+The locked Rust build and local HTTP round trip passed on Linux aarch64. `cargo test` passed but contains no tests, so it is not behavioral coverage. Both unpacked extension directories assembled. No installed extension, clipboard, browser signing, release binary, system service, tailnet or remote deployment was qualified.
 
-Override `DEPLOY_HOST`, `DEPLOY_HOME`, `PUBLIC_URL` for another box.
+[Deployment reference](docs/reference.md) preserves service installation, proxy, browser and release workflows. `make install`, `make deploy` and related commands change services or remote hosts; the local check did not run them.
 
-### Release Binary
-
-Tagged GitHub releases include a ready-to-run Linux arm64 server binary:
-
-```
-tailscale-screenshot-linux-arm64
-```
-
-On the target Linux arm64 machine:
-
-```
-install -m 755 tailscale-screenshot-linux-arm64 ~/.local/bin/tailscale-screenshot
-PORT=7777 DATA_DIR=$HOME/.local/share/tailscale-screenshot PASSWORD=change-this \
-  ~/.local/bin/tailscale-screenshot
-```
-
-The binary is built for `aarch64-unknown-linux-musl` and checked as statically
-linked in CI.
-
-[smdctl]: https://github.com/nexo-tech/smdctl
-
-## Extension
-
-One MV3 codebase, two browsers. `extension/src/` holds the shared popup;
-`manifest.chrome.json` and `manifest.firefox.json` are the per-browser
-manifests. The build copies the shared files plus the right manifest into
-`extension/build/<browser>/`, and packaging zips that up into
-`extension/dist/`.
-
-```
-make ext-build            # unpacked dirs in build/ AND packages in dist/:
-                          #   dist/tailscale-screenshot.xpi        (firefox)
-                          #   dist/tailscale-screenshot-chrome.zip (chrome)
-make ext-unpacked         # only the unpacked dirs (fast; skips packaging)
-```
-
-You need `node`/`npm` (for `web-ext`, pulled on demand via `npx`).
-
-### Chrome
-
-1. `make ext-build-chrome`  (or `make ext-unpacked-chrome` for just the dir)
-2. Go to `chrome://extensions`, flip on Developer mode.
-3. Load unpacked, pick `extension/build/chrome`.
-4. Pin it from the puzzle-piece menu so the shortcut works without the popup hidden.
-5. Open the popup, click the gear, paste the URL from `make url`, click off the field.
-6. If `Ctrl+Shift+U` collides with something, rebind it at `chrome://extensions/shortcuts`.
-
-### Firefox (Developer Edition)
-
-For day-to-day work, just live-dev it — this launches Firefox Developer
-Edition with the extension loaded and reloads on every save:
-
-```
-make ext-watch
-```
-
-(Override the binary with `FIREFOX_BIN=/path/to/firefox make ext-watch` if it
-isn't at `/Applications/Firefox Developer Edition.app`.)
-
-To produce the installable `.xpi`:
-
-```
-make ext-build-firefox        # one-off  -> extension/dist/tailscale-screenshot.xpi
-make ext-watch-xpi            # rebuild the .xpi on every source change
-```
-
-Installing the `.xpi` in Developer Edition:
-
-- **Temporary** (gone on restart, no signing): `about:debugging#/runtime/this-firefox`
-  → *Load Temporary Add-on* → pick the `.xpi` (or `extension/build/firefox/manifest.json`).
-- **Persistent unsigned install**:
-  1. Open Firefox Developer Edition.
-  2. Go to `about:config`.
-  3. Set `xpinstall.signatures.required` to `false`.
-  4. Go to `about:addons`, open the gear menu, choose *Install Add-on From File*,
-     and select `tailscale-screenshot.xpi`.
-
-That preference is intentionally available in Firefox Developer Edition,
-Firefox Nightly, and unbranded builds. Regular Firefox release builds still
-require signed add-ons for persistent installs.
-
-The keyboard shortcut lives at `about:addons` → gear → *Manage Extension
-Shortcuts* if `Ctrl+Shift+U` is taken.
-
-### GitHub Release Flow
-
-CI runs on pushes to `main` and pull requests. It checks:
-
-```
-cargo fmt
-cargo clippy -D warnings
-cargo test
-cargo build --release --target aarch64-unknown-linux-musl
-web-ext lint
-make ext-build-firefox
-make ext-build-chrome
-```
-
-Create a release by pushing a version tag:
-
-```
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-The release workflow publishes:
-
-```
-tailscale-screenshot.xpi              # Firefox Developer Edition package
-tailscale-screenshot-chrome.zip       # Chrome package
-tailscale-screenshot-linux-arm64      # static Linux arm64 server binary
-```
-
-Download `tailscale-screenshot.xpi` from the GitHub release, apply the
-Developer Edition preference above, and install it from `about:addons`.
-
-## Auth
-
-`POST /upload` requires the password in an `X-Password` header. The password comes from the `PASSWORD`
-env var and defaults to the deliberately-insecure `changeme` so it works out of
-the box — set `PASSWORD` to something real, especially if the server is exposed
-beyond your tailnet.
-
-Set the same password in the extension (gear → Password). Reads (`GET /s/<id>`)
-stay public so the URLs you paste remain fetchable by whatever consumes them.
-
-## API
-
-In case you want to script around it:
-
-```
-POST /upload                          (requires password)
-  X-Password: <password>
-  Content-Type: image/{png,jpeg,gif,webp}
-  body: raw image bytes (10 MB cap)
-  -> 200 { "url": "...", "id": "..." }
-  -> 401 if the password is wrong/missing
-
-GET  /s/<id>.<ext>     the image, with the right Content-Type (public)
-GET  /healthz          "ok" (public)
-```
-
-`curl` example:
-
-```
-curl -H 'X-Password: changeme' -X POST -H 'Content-Type: image/png' \
-     --data-binary @shot.png \
-     https://host.tail-XXXX.ts.net/upload
-```
-
-## Config
-
-All optional, all env vars:
-
-| var        | default                                | what it does                              |
-|------------|----------------------------------------|-------------------------------------------|
-| `PORT`     | `7777`                                 | port to listen on                         |
-| `DATA_DIR` | `./screenshots` (Makefile overrides)   | where files are written                   |
-| `PASSWORD` | `changeme`                             | password for `/upload` (`X-Password`)     |
-| `BASE_URL` | derived per-request from `Host`/`X-Forwarded-*` | pin the advertised URL instead   |
-
-`BASE_URL` is now optional: when unset, each upload response advertises a URL
-built from how the request arrived (scheme + host), so links are correct whether
-you hit the server over the tailnet (`http://host:7777`) or a public HTTPS proxy
-(`https://...`). Set `BASE_URL` only to force one fixed value.
-
-Set the password at install time with `make install PASSWORD=...`.
-
-## Layout
-
-```
-server/                    one main.rs, axum, ~150 lines
-extension/
-  src/                     shared MV3 popup (html/js/css)
-  manifest.chrome.json     chrome manifest
-  manifest.firefox.json    firefox manifest (gecko id, min version)
-  scripts/                 build / package / dev-run helpers
-  build/  dist/            generated (gitignored)
-smdctl.yml                 service descriptor (Makefile fills in the paths)
-Makefile                   build + smdctl + extension wrappers
-```
-
-## Things it deliberately doesn't do
-
-No signed URLs, no expiry, no garbage collection, no upload history, no drag
-and drop. Auth is a single shared password, not per-user tokens, and reads are
-unauthenticated by design. If you want any of that, it's a couple hours of
-work, but I don't.
+No standalone license file or package license declaration is present in this checkout. Confirm the intended license before redistribution.

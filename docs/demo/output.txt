@@ -1,0 +1,7 @@
+GET /healthz -> 200 ok
+POST /upload without password -> 401
+POST /upload with fixture password -> 200
+GET /s/1BYza6Uw.png without password -> 200 image/png
+Uploaded and downloaded bytes match: 16774 bytes
+All requests used a disposable local server and fictional image.
+No tailnet, deployment or clipboard access.
