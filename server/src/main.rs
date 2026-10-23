@@ -7,7 +7,6 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use base64::Engine;
 use rand::Rng;
 use std::{fs, net::SocketAddr, path::PathBuf, process::Command};
 use tokio::net::TcpListener;
@@ -84,27 +83,11 @@ async fn preflight() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
-// HTTP Basic auth. The username is ignored; only the password after the colon
-// is checked. Returns true when the request carries the right password.
+// The client sends the password as-is in an `X-Password` header.
 fn authorized(headers: &HeaderMap, password: &str) -> bool {
-    let Some(auth) = headers
-        .get(header::AUTHORIZATION)
+    let supplied = headers
+        .get("x-password")
         .and_then(|v| v.to_str().ok())
-    else {
-        return false;
-    };
-    let Some(b64) = auth.strip_prefix("Basic ") else {
-        return false;
-    };
-    let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
-        return false;
-    };
-    let Ok(creds) = String::from_utf8(decoded) else {
-        return false;
-    };
-    let supplied = creds
-        .split_once(':')
-        .map(|(_, password)| password)
         .unwrap_or("");
     constant_time_eq(supplied.as_bytes(), password.as_bytes())
 }
@@ -227,15 +210,7 @@ fn random_id() -> String {
 
 async fn upload(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if !authorized(&headers, &state.password) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            [(
-                header::WWW_AUTHENTICATE,
-                "Basic realm=\"tailscale-screenshot\"",
-            )],
-            "unauthorized\n",
-        )
-            .into_response();
+        return (StatusCode::UNAUTHORIZED, "unauthorized\n").into_response();
     }
     let ct = headers
         .get(header::CONTENT_TYPE)

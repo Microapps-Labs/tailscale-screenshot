@@ -5,7 +5,7 @@ like an animal. Now I copy a screenshot, hit `Ctrl+Shift+U`, and a URL lands
 on my clipboard. Paste it. Done.
 
 The server is a single static Rust binary running on a box in my tailnet. It
-guards uploads with a Basic-auth password (default `changeme`, override with
+guards uploads with a password (default `changeme`, override with
 `PASSWORD`) so it's safe to put behind a public HTTPS proxy too. No TLS of its
 own, no database — terminate TLS at the proxy (or stay on the tailnet).
 
@@ -63,6 +63,27 @@ User-mode services stop when you log out unless you tell systemd otherwise:
 ```
 loginctl enable-linger $USER
 ```
+
+### Deploying to oracle-vm
+
+`make deploy` builds the arm64 musl binary locally, copies it to `oracle-vm`,
+and recreates the smdctl user service there (`smdctl rm -f` + `smdctl run`;
+screenshots in `DATA_DIR` are untouched). The upload password comes from
+`~/.config/tailscale-screenshot/password` (untracked, `chmod 600`) or
+`PASSWORD=...`; the deploy refuses to run with `changeme`.
+
+```
+make deploy          # build + push + smdctl run + health checks
+make deploy-status   # smdctl ps + /healthz on localhost, tailnet, public
+make deploy-logs     # follow logs on the VM
+```
+
+It's reachable two ways, and upload responses advertise whichever one you used:
+
+- tailnet: `http://oracle-vm:7777` (or `http://oracle-vm.taild870b7.ts.net:7777`)
+- public: `https://screenshots.microapps.space` (Caddy on the VM → `localhost:7777`)
+
+Override `DEPLOY_HOST`, `DEPLOY_HOME`, `PUBLIC_URL` for another box.
 
 ### Release Binary
 
@@ -182,10 +203,10 @@ Developer Edition preference above, and install it from `about:addons`.
 
 ## Auth
 
-`POST /upload` requires HTTP Basic auth. The password comes from the `PASSWORD`
+`POST /upload` requires the password in an `X-Password` header. The password comes from the `PASSWORD`
 env var and defaults to the deliberately-insecure `changeme` so it works out of
 the box — set `PASSWORD` to something real, especially if the server is exposed
-beyond your tailnet. The username is ignored; only the password is checked.
+beyond your tailnet.
 
 Set the same password in the extension (gear → Password). Reads (`GET /s/<id>`)
 stay public so the URLs you paste remain fetchable by whatever consumes them.
@@ -195,8 +216,8 @@ stay public so the URLs you paste remain fetchable by whatever consumes them.
 In case you want to script around it:
 
 ```
-POST /upload                          (requires Basic auth)
-  Authorization: Basic base64(user:<password>)
+POST /upload                          (requires password)
+  X-Password: <password>
   Content-Type: image/{png,jpeg,gif,webp}
   body: raw image bytes (10 MB cap)
   -> 200 { "url": "...", "id": "..." }
@@ -209,7 +230,7 @@ GET  /healthz          "ok" (public)
 `curl` example:
 
 ```
-curl -u :changeme -X POST -H 'Content-Type: image/png' \
+curl -H 'X-Password: changeme' -X POST -H 'Content-Type: image/png' \
      --data-binary @shot.png \
      https://host.tail-XXXX.ts.net/upload
 ```
@@ -222,7 +243,7 @@ All optional, all env vars:
 |------------|----------------------------------------|-------------------------------------------|
 | `PORT`     | `7777`                                 | port to listen on                         |
 | `DATA_DIR` | `./screenshots` (Makefile overrides)   | where files are written                   |
-| `PASSWORD` | `changeme`                             | Basic-auth password for `/upload`         |
+| `PASSWORD` | `changeme`                             | password for `/upload` (`X-Password`)     |
 | `BASE_URL` | derived per-request from `Host`/`X-Forwarded-*` | pin the advertised URL instead   |
 
 `BASE_URL` is now optional: when unset, each upload response advertises a URL

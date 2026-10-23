@@ -72,7 +72,7 @@ async function autoUpload(cfg) {
   setStatus("Uploading…");
   try {
     const headers = { "Content-Type": blob.type };
-    if (cfg.password) headers["Authorization"] = "Basic " + btoa("user:" + cfg.password);
+    if (cfg.password) headers["X-Password"] = cfg.password;
     const res = await fetch(cfg.serverUrl + "/upload", {
       method: "POST",
       headers,

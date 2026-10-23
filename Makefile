@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 
 PORT        ?= 7777
-PASSWORD    ?= changeme
+# Read from a local, untracked file if present (used by `make deploy`).
+PASSWORD_FILE ?= $(HOME)/.config/tailscale-screenshot/password
+PASSWORD    ?= $(or $(shell cat $(PASSWORD_FILE) 2>/dev/null),changeme)
 TARGET      ?= aarch64-unknown-linux-musl
 SERVICE     := tailscale-screenshot
 INSTALL_DIR ?= $(HOME)/.local/bin
@@ -10,7 +12,15 @@ RELEASE_BIN := server/target/$(TARGET)/release/$(SERVICE)
 
 EXT_DIR     := extension
 
+# Remote deploy (make deploy). Paths are on the remote host.
+DEPLOY_HOST        ?= oracle-vm
+DEPLOY_HOME        ?= /home/snowbear
+DEPLOY_INSTALL_DIR ?= $(DEPLOY_HOME)/.local/bin
+DEPLOY_DATA_DIR    ?= $(DEPLOY_HOME)/.local/share/tailscale-screenshot
+PUBLIC_URL         ?= https://screenshots.microapps.space
+
 .PHONY: all build dev install uninstall start stop restart status logs url ps clean help \
+        deploy deploy-status deploy-logs \
         ext-build ext-build-chrome ext-build-firefox \
         ext-unpacked ext-unpacked-chrome ext-unpacked-firefox \
         ext-watch ext-watch-xpi \
@@ -31,6 +41,11 @@ help:
 	@echo "  logs       — follow service logs"
 	@echo "  url        — print the server URL the service reported on startup"
 	@echo "  clean      — cargo clean"
+	@echo ""
+	@echo "Remote deploy (DEPLOY_HOST=$(DEPLOY_HOST)):"
+	@echo "  deploy        — build, copy to $(DEPLOY_HOST), smdctl run; password from $(PASSWORD_FILE)"
+	@echo "  deploy-status — smdctl status on $(DEPLOY_HOST) + health checks"
+	@echo "  deploy-logs   — follow service logs on $(DEPLOY_HOST)"
 	@echo ""
 	@echo "Extension targets:"
 	@echo "  ext-build          — unpacked dirs + packages: .xpi (firefox) and .zip (chrome)"
@@ -95,6 +110,39 @@ url:
 
 ps:
 	smdctl ps
+
+# Build locally (same arch as the VM), push the binary + rendered smdctl.yml,
+# and recreate the smdctl service (smdctl 0.1.0 can't update one in place;
+# DATA_DIR is untouched). The remote login shell is fish.
+# The rendered yml carries the password, so it never lands in the repo.
+deploy: build
+	@if [ -z "$(PASSWORD)" ] || [ "$(PASSWORD)" = "changeme" ]; then \
+	   echo "error: set a real password in $(PASSWORD_FILE) or pass PASSWORD=..." >&2; exit 1; \
+	 fi
+	@sed -e 's|__INSTALL_DIR__|$(DEPLOY_INSTALL_DIR)|g' \
+	     -e 's|__DATA_DIR__|$(DEPLOY_DATA_DIR)|g' \
+	     -e 's|__PORT__|$(PORT)|g' \
+	     -e 's|__PASSWORD__|$(PASSWORD)|g' \
+	     smdctl.yml > .smdctl.rendered.yml
+	ssh $(DEPLOY_HOST) 'mkdir -p $(DEPLOY_INSTALL_DIR) $(DEPLOY_DATA_DIR)'
+	scp -q $(RELEASE_BIN) $(DEPLOY_HOST):/tmp/$(SERVICE).new
+	scp -q .smdctl.rendered.yml $(DEPLOY_HOST):/tmp/$(SERVICE).smdctl.yml
+	@rm -f .smdctl.rendered.yml
+	ssh $(DEPLOY_HOST) 'install -m 755 /tmp/$(SERVICE).new $(DEPLOY_INSTALL_DIR)/$(SERVICE) \
+	   && rm -f /tmp/$(SERVICE).new \
+	   && smdctl rm -f $(SERVICE) >/dev/null 2>&1; \
+	   smdctl run -f /tmp/$(SERVICE).smdctl.yml; set st $$status; rm -f /tmp/$(SERVICE).smdctl.yml; exit $$st' \
+	 || ssh $(DEPLOY_HOST) 'rm -f /tmp/$(SERVICE).smdctl.yml; false'
+	@sleep 2
+	@$(MAKE) -s deploy-status
+
+deploy-status:
+	@ssh $(DEPLOY_HOST) 'smdctl ps | grep -E "NAME|$(SERVICE)"; curl -fsS http://127.0.0.1:$(PORT)/healthz && echo "  <- local healthz"'
+	@curl -fsS --max-time 5 http://$(DEPLOY_HOST):$(PORT)/healthz && echo "  <- tailnet http://$(DEPLOY_HOST):$(PORT)" || echo "tailnet check FAILED"
+	@curl -fsS --max-time 5 $(PUBLIC_URL)/healthz && echo "  <- public $(PUBLIC_URL)" || echo "public check FAILED ($(PUBLIC_URL))"
+
+deploy-logs:
+	ssh $(DEPLOY_HOST) 'smdctl logs -f $(SERVICE)'
 
 clean:
 	cd server && cargo clean
