@@ -1,6 +1,6 @@
 # Deployment and extension reference
 
-These are the existing maintainer workflows. Host names, paths and defaults below describe that setup; review them before installation or deployment. They were not executed during the local documentation check. The [README](../README.md) has a local server example and current verification limits.
+See the [README](../README.md) for a local server example and the Aquifer deployment settings.
 
 ## How it works
 
@@ -24,60 +24,6 @@ serves it from disk with the right `Content-Type`.
 
 ## Server
 
-You need `rustup`, `tailscale`, and [`smdctl`][smdctl] on the host. From the
-repo root:
-
-```
-make install
-```
-
-That builds a release binary against musl, drops it in `~/.local/bin`, and
-registers it as a user-mode systemd service through smdctl. Port 7777, so no
-sudo. On startup the server logs its Tailscale URL — that's what you paste
-into the extension.
-
-To pull the URL out without scrolling logs:
-
-```
-make url
-```
-
-Other things you might want:
-
-```
-make logs       # follow the journal
-make status
-make restart
-make uninstall
-```
-
-User-mode services stop when you log out unless you tell systemd otherwise:
-
-```
-loginctl enable-linger $USER
-```
-
-### Deploying to oracle-vm
-
-`make deploy` builds the arm64 musl binary locally, copies it to `oracle-vm`,
-and recreates the smdctl user service there (`smdctl rm -f` + `smdctl run`;
-screenshots in `DATA_DIR` are untouched). The upload password comes from
-`~/.config/tailscale-screenshot/password` (untracked, `chmod 600`) or
-`PASSWORD=...`; the deploy refuses to run with `changeme`.
-
-```
-make deploy          # build + push + smdctl run + health checks
-make deploy-status   # smdctl ps + /healthz on localhost, tailnet, public
-make deploy-logs     # follow logs on the VM
-```
-
-It's reachable two ways, and upload responses advertise whichever one you used:
-
-- tailnet: `http://oracle-vm:7777` (or `http://oracle-vm.taild870b7.ts.net:7777`)
-- public: `https://screenshots.microapps.space` (Caddy on the VM → `localhost:7777`)
-
-Override `DEPLOY_HOST`, `DEPLOY_HOME`, `PUBLIC_URL` for another box.
-
 ### Release Binary
 
 The tagged-release workflow is configured to produce a Linux arm64 server binary:
@@ -95,8 +41,6 @@ PORT=7777 DATA_DIR=$HOME/.local/share/tailscale-screenshot PASSWORD=change-this 
 ```
 
 The workflow builds for `aarch64-unknown-linux-musl` and checks static linking. This review did not build or run that release target.
-
-[smdctl]: https://github.com/olegpustovit/smdctl
 
 ## Extension
 
@@ -121,7 +65,7 @@ You need `node`/`npm` (for `web-ext`, pulled on demand via `npx`).
 2. Go to `chrome://extensions`, flip on Developer mode.
 3. Load unpacked, pick `extension/build/chrome`.
 4. Pin it from the puzzle-piece menu so the shortcut works without the popup hidden.
-5. Open the popup, click the gear, paste the URL from `make url`, click off the field.
+5. Open the popup, click the gear, paste your server URL, click off the field.
 6. If `Ctrl+Shift+U` collides with something, rebind it at `chrome://extensions/shortcuts`.
 
 ### Firefox (Developer Edition)
@@ -234,7 +178,7 @@ All optional, all env vars:
 | var        | default                                | what it does                              |
 |------------|----------------------------------------|-------------------------------------------|
 | `PORT`     | `7777`                                 | port to listen on                         |
-| `DATA_DIR` | `./screenshots` (Makefile overrides)   | where files are written                   |
+| `DATA_DIR` | `./screenshots`                        | where files are written                   |
 | `PASSWORD` | `changeme`                             | password for `/upload` (`X-Password`)     |
 | `BASE_URL` | derived per-request from `Host`/`X-Forwarded-*` | pin the advertised URL instead   |
 
@@ -242,8 +186,6 @@ All optional, all env vars:
 built from how the request arrived (scheme + host), so links are correct whether
 you hit the server over the tailnet (`http://host:7777`) or a public HTTPS proxy
 (`https://...`). Set `BASE_URL` only to force one fixed value.
-
-Set the password at install time with `make install PASSWORD=...`.
 
 ## Layout
 
@@ -255,8 +197,7 @@ extension/
   manifest.firefox.json    firefox manifest (gecko id, min version)
   scripts/                 build / package / dev-run helpers
   build/  dist/            generated (gitignored)
-smdctl.yml                 service descriptor (Makefile fills in the paths)
-Makefile                   build + smdctl + extension wrappers
+Makefile                   server build and extension wrappers
 ```
 
 ## Things it deliberately doesn't do

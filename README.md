@@ -30,6 +30,20 @@ curl --fail -H 'X-Password: local-example-only' \
 
 Open the `url` in the JSON response. Tailscale and a service manager are not required for this local check.
 
+## Deploy
+
+Deploys go through the Aquifer MCP server as app `tailscale-screenshot`. Build
+with `make release` (Linux arm64, static musl), then follow Aquifer's `guide`.
+Never build on the VM.
+
+| Setting | Value |
+| --- | --- |
+| Release folder | `server/target/aquifer-release` |
+| Start file | `tailscale-screenshot` at the release root |
+| Health endpoint | `/healthz`. The live Aquifer health path is unset and currently probes `/`. |
+| Port | `7777` |
+| Required secret | `PASSWORD` |
+
 ## Load the extension
 
 ```sh
@@ -62,6 +76,6 @@ Without `BASE_URL`, the server uses Host and forwarded headers to build returned
 
 The locked Rust build and local HTTP round trip passed on Linux aarch64. `cargo test` passed but contains no tests, so it is not behavioral coverage. Both unpacked extension directories assembled. No installed extension, clipboard, browser signing, release binary, system service, tailnet or remote deployment was qualified.
 
-[Deployment reference](docs/reference.md) preserves service installation, proxy, browser and release workflows. `make install`, `make deploy` and related commands change services or remote hosts; the local check did not run them.
+See the [reference](docs/reference.md) for server configuration, browser setup and tagged release artifacts.
 
 No standalone license file or package license declaration is present in this checkout. Confirm the intended license before redistribution.
