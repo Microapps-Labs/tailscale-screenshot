@@ -11,7 +11,7 @@ The capture uses a disposable local server. It verifies password rejection, uplo
 Use Rust with Cargo:
 
 ```sh
-git clone https://github.com/olegpustovit/tailscale-screenshot.git
+git clone https://github.com/Microapps-Labs/tailscale-screenshot.git
 cd tailscale-screenshot
 cargo build --locked --manifest-path server/Cargo.toml
 PORT=7777 DATA_DIR=./demo-images BASE_URL=http://localhost:7777 \

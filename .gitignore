@@ -8,3 +8,5 @@ extension/build/
 extension/dist/
 extension/web-ext-artifacts/
 extension/src/manifest.json
+
+/release/
